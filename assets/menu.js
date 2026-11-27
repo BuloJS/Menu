@@ -12,7 +12,7 @@ const EXTRA_KEY = "menu:countries:v1";
 const DEPT_KEY = "menu:depts:v1";
 const PHOTON = "https://photon.komoot.io/api/";
 
-const CATS = { restaurant: "Restaurant", bar: "Bar", boite: "Boîte", ski: "⛷ Station de ski" };
+const CATS = { restaurant: "Restaurant", bar: "Bar", boite: "Boîte", ski: "⛷ Station de ski", stade: "⚽ Stade / sport" };
 // Valeur OSM `amenity` → catégorie de la carte
 const AMENITY = {
   restaurant: "restaurant", cafe: "restaurant", fast_food: "restaurant", food_court: "restaurant", ice_cream: "restaurant",
@@ -45,9 +45,23 @@ const map = new maplibregl.Map({
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
 
 let ready = false, globe = true, spin = !reduced, lastTouch = 0;
-const PIN_LAYERS = ["dots", "ski"];
+const PIN_LAYERS = ["dots", "ski", "stade"];
 const colorOf = () => ["match", ["get", "cat"],
-  "restaurant", css("--resto"), "bar", css("--bar"), "boite", css("--boite"), "ski", css("--ski"), "#8e8e93"];
+  "restaurant", css("--resto"), "bar", css("--bar"), "boite", css("--boite"), "ski", css("--ski"), "stade", css("--stade"), "#8e8e93"];
+
+// Pictogramme de stade : ovale de gradins autour d'un terrain
+function arenaImage() {
+  const n = 64, cv = document.createElement("canvas");
+  cv.width = cv.height = n;
+  const g = cv.getContext("2d");
+  g.beginPath(); g.ellipse(32, 32, 26, 19, 0, 0, Math.PI * 2);
+  g.lineWidth = 7; g.strokeStyle = "#0b0c0f"; g.stroke();
+  g.fillStyle = css("--stade"); g.fill();
+  g.strokeStyle = "#ffffff"; g.lineWidth = 3;
+  g.beginPath(); g.ellipse(32, 32, 15, 9, 0, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 2.5; g.beginPath(); g.moveTo(32, 23); g.lineTo(32, 41); g.stroke();
+  return g.getImageData(0, 0, n, n);
+}
 
 // Pictogramme « sommet enneigé » des stations de ski (dessiné ici, pas de police d'icônes à charger)
 function peakImage() {
@@ -99,12 +113,16 @@ map.on("load", () => {
   map.addLayer({ id: "trip-line", type: "line", source: "trips", layout: { "line-cap": "round", "line-join": "round" }, paint: {
     "line-color": ["get", "c"], "line-opacity": 0.95,
     "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.4, 10, 2.6, 16, 4] } }, "glow");
-  map.addLayer({ id: "dots", type: "circle", source: "places", filter: ["!=", ["get", "cat"], "ski"], paint: {
+  map.addLayer({ id: "dots", type: "circle", source: "places", filter: ["!", ["in", ["get", "cat"], ["literal", ["ski", "stade"]]]], paint: {
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 3.5, 10, 7, 16, 10],
     "circle-color": colorOf(), "circle-stroke-color": "#0b0c0f", "circle-stroke-width": 1.5 } });
   map.addImage("peak", peakImage(), { pixelRatio: 2 });
   map.addLayer({ id: "ski", type: "symbol", source: "places", filter: ["==", ["get", "cat"], "ski"], layout: {
     "icon-image": "peak", "icon-allow-overlap": true, "icon-ignore-placement": true,
+    "icon-size": ["interpolate", ["linear"], ["zoom"], 1, 0.5, 10, 0.75, 16, 1] } });
+  map.addImage("arena", arenaImage(), { pixelRatio: 2 });
+  map.addLayer({ id: "stade", type: "symbol", source: "places", filter: ["==", ["get", "cat"], "stade"], layout: {
+    "icon-image": "arena", "icon-allow-overlap": true, "icon-ignore-placement": true,
     "icon-size": ["interpolate", ["linear"], ["zoom"], 1, 0.5, 10, 0.75, 16, 1] } });
   map.addLayer({ id: "sel", type: "circle", source: "places", filter: ["==", ["get", "sel"], 1], paint: {
     "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, 7, 10, 11, 16, 15],
@@ -810,6 +828,8 @@ function fromFeature(f) {
   const city = pr.city || pr.town || pr.village || pr.district || pr.county || pr.state || "";
   let cat = null;
   if (pr.osm_key === "amenity") cat = AMENITY[pr.osm_value] || null;
+  else if ((pr.osm_key === "leisure" && ["stadium", "sports_centre", "sports_hall", "ice_rink", "pitch", "track", "golf_course"].includes(pr.osm_value)) ||
+           (pr.osm_key === "building" && pr.osm_value === "stadium")) cat = "stade";
   else if ((pr.osm_key === "landuse" && pr.osm_value === "winter_sports") || pr.osm_key === "aerialway" ||
            pr.osm_key === "piste:type" || (pr.osm_key === "sport" && /ski/.test(pr.osm_value || ""))) cat = "ski";
   // pays, ou région/état (Angleterre, Catalogne…) : on colore le pays qui la contient

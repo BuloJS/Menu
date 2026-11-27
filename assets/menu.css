@@ -15,6 +15,7 @@
   --bar: #30d5c8;
   --boite: #ff5fb0;
   --ski: #6cc4ff;
+  --stade: #a3e635;
   --shadow: 0 10px 30px rgba(0, 0, 0, .35);
 }
 
@@ -68,6 +69,7 @@ h1 { margin: 2px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -.01em;
 .dot.bar { background: var(--bar); }
 .dot.boite { background: var(--boite); }
 .dot.ski { background: var(--ski); }
+.dot.stade { background: var(--stade); }
 
 /* Carte + colonne */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
