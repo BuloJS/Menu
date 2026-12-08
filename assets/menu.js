@@ -843,8 +843,27 @@ function fromFeature(f) {
   };
 }
 
+const NOMINATIM = "https://nominatim.openstreetmap.org/search";
+
+// Nominatim (secours) renvoyé au même format que Photon pour réutiliser fromFeature().
+function nominatimToFeature(r) {
+  const a = r.address || {};
+  return {
+    geometry: { coordinates: [parseFloat(r.lon), parseFloat(r.lat)] },
+    properties: {
+      name: r.name || (r.display_name || "").split(",")[0],
+      osm_key: r.category || r.class, osm_value: r.type,
+      osm_type: (r.osm_type || "")[0]?.toUpperCase(), osm_id: r.osm_id,
+      street: a.road, housenumber: a.house_number,
+      city: a.city || a.town || a.village || a.municipality, county: a.county, state: a.state,
+      country: a.country,
+      type: r.addresstype === "country" ? "country" : r.addresstype === "state" ? "state" : undefined,
+    },
+  };
+}
+
 async function search(text) {
-  ctl?.abort(); ctl = new AbortController();
+  ctl?.abort(); const my = ctl = new AbortController();
   const params = new URLSearchParams({ q: text, limit: "10" });
   if (ready && map.getZoom() >= 5) {
     const c = map.getCenter();
@@ -854,16 +873,21 @@ async function search(text) {
   // même quand des restaurants du même nom les noient dans les 10 premiers résultats.
   const regionParams = new URLSearchParams({ q: text, limit: "3", lang: "default" });
   regionParams.append("layer", "country"); regionParams.append("layer", "state");
-  const get = async (pr) => {
-    const res = await fetch(`${PHOTON}?${pr}`, { signal: ctl.signal });
+  // Chaque requête a son délai maximum : le serveur public Photon peut mettre plus d'une minute.
+  const getJson = async (url, ms) => {
+    const res = await fetch(url, { signal: AbortSignal.any([my.signal, AbortSignal.timeout(ms)]) });
     if (!res.ok) throw new Error("HTTP " + res.status);
-    return (await res.json()).features || [];
+    return res.json();
   };
-  try {
-    const [main, regions] = await Promise.all([
-      get(params),
-      text.length >= 3 ? get(regionParams).catch((e) => { if (e.name === "AbortError") throw e; return []; }) : [],
-    ]);
+  const photon = async (pr, ms) => (await getJson(`${PHOTON}?${pr}`, ms)).features || [];
+  const nominatim = async (t, ms) => {
+    const pr = new URLSearchParams({ q: t, format: "jsonv2", addressdetails: "1", limit: "10", "accept-language": "fr" });
+    return (await getJson(`${NOMINATIM}?${pr}`, ms)).map(nominatimToFeature);
+  };
+
+  let main = [], regions = [], err = "", doneMain = false;
+  const render = () => {
+    if (my.signal.aborted) return;
     const seen = new Set();
     results = [...regions, ...main].map(fromFeature).filter(Boolean)
       .filter((r) => !seen.has(r.id) && seen.add(r.id));
@@ -871,11 +895,26 @@ async function search(text) {
     const t = norm(text);
     const rank = (r) => (r.kind === "country" && norm(r.name) === t ? 0 : r.cat ? 1 : r.kind === "country" ? 2 : 3);
     results.sort((a, b) => rank(a) - rank(b));
-    showSug();
-  } catch (e) {
-    if (e.name === "AbortError") return;
-    results = []; showSug("Recherche indisponible (" + e.message + "). Réessayez dans un instant.");
-  }
+    showSug(doneMain ? err : "Recherche en cours…");
+  };
+  render();   // affiche tout de suite « Recherche en cours… »
+
+  // La liste s'affiche dès que la première requête répond, sans attendre l'autre.
+  const mainTask = (async () => {
+    try { main = await photon(params, 5000); }
+    catch (e) {
+      if (my.signal.aborted) return;
+      try { main = await nominatim(text, 10000); }   // Photon lent ou en panne : on bascule sur Nominatim
+      catch (e2) { if (my.signal.aborted) return; err = "Recherche indisponible (" + e2.message + "). Réessayez dans un instant."; }
+    }
+    doneMain = true; render();
+  })();
+  const regionTask = (async () => {
+    if (text.length < 3) return;
+    try { regions = await photon(regionParams, 4000); } catch { return; }
+    render();
+  })();
+  await Promise.all([mainTask, regionTask]);
 }
 
 function showSug(message) {
